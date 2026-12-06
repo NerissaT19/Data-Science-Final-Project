@@ -84,5 +84,12 @@ rides_only %>%
   ggplot(aes(x = bus_type)) + 
   geom_bar()
 
-rides_only
+rides_only %>%
+  group_by(bus_type) %>%
+  mutate(n = n()) %>%
+  mutate(avg_num_injured = sum(num_injured, na.rm = TRUE) / n) %>%
+  mutate(mech_error_percent = sum(mechanical, na.rm = TRUE) / n) %>%
+  mutate(op_error_percent = sum(op_error, na.rm = TRUE) / n) %>%
+  select(bus_type, avg_num_injured, mech_error_percent, op_error_percent)
+
 ```
