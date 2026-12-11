@@ -1,0 +1,199 @@
+---
+title: "Finalproject"
+output: html_document
+---
+Device type -  the type of ride or device involved in the report.
+  - Industry sector -  used to group devices according to the general category within the amusement business (e.g., 'amusement ride', 'water park', 'recreation') 
+  -device category -  used to group devices in Industry Sectors that cover a wide range. 
+
+
+1. Which device types have the most accidents?
+2. Which device types have the most *severe* accidents (as a rate, not just a count)?
+3. Is severity related to the manufacturer, after accounting for device type?
+
+
+```{r}
+library(tidyverse)
+library(broom)
+filename <- "./data/ride-data-old.csv"
+filename1 <- "./data/ride-data-new.csv"
+df_olddata <- read.csv(filename)
+df_newdata <- read.csv(filename1)
+```
+###Inital check 
+```{r}
+df_data <- bind_rows(
+  df_newdata %>% 
+    mutate(data = "new" ), 
+  df_olddata %>%
+    mutate(data = "old")) %>%
+  select(-notes, -report )
+
+
+df_data %>% glimpse()
+
+df_data %>% summary()
+```
+
+### clean data
+```{r}
+colSums(is.na(df_data))
+
+df_data <- 
+  df_data %>%
+  mutate(
+    across(c(mechanical, op_error, employee), 
+           ~replace_na(.x, 0))
+    )
+```
+To clean the data, I replace all the nas in mechanical, op_error and employee to 0, which indicates “false.” 
+
+
+### define Servre accident 
+```{r}
+  severe_words <- "death|died|fatal|kill|paraly|brain|skull|fractur|broken|spinal|coma|amputat|hospitaliz|surgery|intensive care|life-threatening|critical|cardiac arrest|drown|severe"
+
+maxinjured <- 
+  quantile(df_data$num_injured, 0.99, na.rm = TRUE)
+
+
+df_data <- 
+  df_data %>%
+  mutate(severe = str_detect(str_to_lower(injury_desc),
+                             severe_words), 
+         maxinjured = num_injured > maxinjured)
+
+
+```
+I use severe_words to define the serious accident. The severe_words are the keywords that might contain in a severe injured report. and I used the 99th percentile of the number of injuries in the dataset to define cases that resulted in a large number of injuries.
+```{r}
+df_data %>% filter(severe) %>% slice_sample(n = 30) %>% select(injury_desc)   
+df_data %>% filter(!severe) %>% slice_sample(n = 30) %>% select(injury_desc)
+```
+I randomly selected 30 records for verification and searched for the keyword “serious accident” to ensure that all records classified as “serious accidents” were indeed very serious, that records not classified as “serious accidents” were indeed minor accidents, and that I had not omitted any common keywords related to “serious accidents” from the dataset.
+
+
+###Question: Which devices have the most accidents?
+
+```{r}
+Deviceacc <- df_data %>%
+  group_by(device_category) %>%
+  summarise(accidents = n(),
+            injured   = sum(num_injured, na.rm = TRUE),
+            avginjured = injured / accidents,
+            severecount = sum(severe),
+            maxinjuryc = sum(maxinjured),
+            severate = severecount / accidents,
+            maxinjuryrate = maxinjuryc / accidents) %>%
+  ungroup() %>% 
+  arrange(desc(accidents))
+```
+
+figure 1 Accidents by Device Category
+```{r}
+Deviceacc %>%
+ggplot(aes(reorder (device_category, accidents), accidents )) +
+  geom_col(fill = '#F0E442') +
+  geom_text(aes(label = accidents), size = 3, hjust = 1) +
+  coord_flip() +
+  theme_minimal() +
+  labs(
+    title = "Accidents by Device Category",
+    x = "Device Category",
+    y = "Accidents counts"
+  )
+```
+Figure 1 show the number of accidents for each device in the amusement ride data. Water slider have the most accident with 5184 cases, followed coaster with 3935, spinning with 2921, go_kart with 2392, water rides with 1698 and cars&track rides with 1614. After there top six categories, the gap of accident counts between most of the device categories because much smaller from about over thousand to under hundred. 
+The device categories that rank highly in the chart may be due to the following reasons: they are more popular and more common than other categories, and they offer a wider range of features and varieties.  
+
+Figure 2 Distribution of injuries per incident 
+```{r}
+df_data %>%
+  filter(!is.na(device_category),!is.na(num_injured)) %>%
+  ggplot(aes(reorder (device_category, num_injured, FUN = max), num_injured, color = num_injured)) +
+  geom_point() +
+  scale_color_gradientn(colors = c("blue", "orange", "red")) +
+  scale_y_log10() +
+  coord_flip() +
+  theme_minimal() +
+  labs(
+    title = "Injuries by Amusement Device Category",
+    x = "Device Category",
+    y = "Number of Injuries"
+  )
+```
+Figure 2 show the Distribution of injuries per incident. Each dot in the graph represent an incident and is colored from few injuries with blue to many injuries with red. The x-axis uses a log scale. There are 6 category have incidents with about 100 injured people and have a wider spread. Excluding the maximum values, their incidents range from 1 to roughly 40 injured people per cases.They are water slide, water ride, spinning, pendulum, inflatable, and coaster.Most of the other categories range start from 0 to around 10 injured people or fewer per case.
+- All the device has incidents with exactly one injured person, but not all of the device categories have zero injured accident.
+- Device category like water inflatable, laser tag, float attraction and agricultural attraction have only 1-people injures accidents happen.One possible reason is that these categories only report accidents in which someone was injured. Another is that some of them have very few records, such as laser tag have only 10 cased ger recorded and agricultural attraction have only 1.
+
+Table 1 device-category with more than 5 people injured in a accident
+```{r}
+df_data %>%
+  filter(
+    !is.na(device_category),
+    !is.na(num_injured),
+    num_injured > 5
+  ) %>%
+  arrange(desc(num_injured)) %>%
+  select(device_category, num_injured)
+```
+This table lists all incidents with more than five injured people. The maximum recorded value is 99, and it appears in 11 incidents across the six categories with the largest injury counts. This looks unusual and may indicate a data error. A possible explanation is that 99 is a cap or other for amusement ride report, so the true number of injured people may have been higher. This need be confirmed in the data documentation before drawing conclusions from these extreme values.
+
+Table 2 Top 15 device category with accident happened and injured people in total
+```{r}
+df_data %>%
+  group_by(device_category) %>%
+  summarise(accidents = n(),
+            injured = sum(num_injured, na.rm = TRUE), .groups = "drop") %>%
+  slice_max(incidents, n = 15)
+```
+This table shows the 15 device types with the most incidents and their total number of injured people.The top six categories in this table are match with the top 6 in Figure 1. The table show The injury totals do not follow the incident counts exactly.  For coasters and spinning rides, the number of injured people is hundreds greater than the number of incidents, which some of these categories would injured many people at some accidents. For most other categories, the number of injured people is close to the number of incidents. Overall, This table and the figure 1 indicate that Extreme events may affect the total number, but the number of accidents has a greater impact than extreme accidents for the total numbe of injuries. 
+
+
+### Question: Which devices have the most *severe* accidents?
+```{r}
+devicese <- df_data %>%
+  filter(!is.na(device_category)) %>%
+  group_by(device_category) %>%
+  summarise(n = n(), severecount = sum(severe), 
+            severrate = severecount / n) %>%
+  ungroup() %>%
+ filter(n >= 30) %>%
+  arrange(desc(severecount)) 
+
+```
+Figure 3 the number of severe accidents for each device category
+```{r}
+devicese %>%
+  ggplot(aes(reorder(device_category, severecount), severecount)) +
+  geom_col(fill = '#F0E442') +
+  geom_text(aes(label = severecount), size = 3, hjust = 1) +
+  coord_flip() +
+  theme_minimal() +
+  labs(
+    x = "device_category", 
+    y = "Counts of Severe accidents "
+  )
+```
+Figure 3 shows which device categories have the most severe accidents. The top three are far ahead of the rest. Water slide has the most with 254, followed by spinning with 223 and coaster with 214. The following category inflatable is fourth with 124, which is a large drop. The top three are the same categories as in Figure 1, but the order is different.  Spinning ranks above coaster for severe accidents. 
+
+Some of the categories have great number of accident happened, but less severe accidents happened. It may partly reflect the popularity and safety of the categories. The more people participate, the greater chances of accidents. Therefore, Categories like water slides naturally have a higher number of accidents because it's very popular and common. The number of accidents does not reflect the safety level of the equipment. This data set do not account for a wide range of factors, such as how many time is the device used or the number of users. If a high proportion of accidents involving a particular categories are serious, its safety level will be low. Even if the total number of accidents for that type is low. 
+
+Figure 4 The severe accident rate of each categoray
+```{r}
+devicese %>%
+  ggplot(aes(reorder(device_category, severrate), severrate)) +
+  geom_col(fill = '#F0E442') +
+  geom_text(aes(label = scales::percent(severrate, accuracy = 0.1)), size = 3, hjust = 1) +
+  coord_flip() +
+  theme_minimal() +
+  labs(
+    title = "Severe Accident Rate by Device Category",
+    x = "Device Category",
+    y = "Severe accidents / total accidents"
+  )
+```
+
+.
+
+

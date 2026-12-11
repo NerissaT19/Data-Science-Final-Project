@@ -1,0 +1,186 @@
+---
+title: "c-13-final-project"
+author: "Nerissa Theisen"
+date: "2026-11-30"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set
+library(tidyverse)
+library(patchwork)
+library(rsample)
+```
+
+```{r}
+older_data <- read_csv("./data/ride-data-old.csv")
+new_data <- read_csv("./data/ride-data-new.csv")
+
+df_data <- bind_rows(older_data, new_data) %>%
+  mutate(acc_date = as.Date(acc_date, format = "%m/%d/%Y")) 
+
+df_data %>%
+  glimpse()
+
+df_data %>%
+  summary()
+```
+```{r}
+df_data %>%
+  group_by(manufacturer) %>%
+  drop_na(manufacturer) %>%
+  mutate(n = n()) %>%
+  filter(n >= 100) %>%
+  mutate(total_mech_error = sum(mechanical == 1, na.rm = TRUE)) %>%
+  mutate(mechanical_percent = (total_mech_error / n) * 100) 
+```
+
+```{r}
+manufacturer_data <- df_data %>%
+  group_by(manufacturer) %>%
+  drop_na(manufacturer) %>%
+  mutate(n = n()) %>%
+  filter(n >= 100) %>%
+  mutate(
+    total_mech_error = sum(mechanical == 1, na.rm = TRUE),
+    total_op_error = sum(op_error == 1, na.rm = TRUE)
+         ) %>%
+  mutate(mechanical_percent = total_mech_error / n, op_percent = total_op_error / n)
+
+manufacturer_data %>%
+  ggplot(aes(x = manufacturer)) +
+  geom_bar() + 
+  theme(axis.text.x = element_text(angle = 90))
+
+manufacturer_data %>%
+  ggplot(aes(x = manufacturer, y = mechanical_percent)) +
+  geom_col() + 
+  theme(axis.text.x = element_text(angle = 90))
+
+manufacturer_data %>%
+  ggplot(aes(x = manufacturer, y = op_percent)) +
+  geom_col() + 
+  theme(axis.text.x = element_text(angle = 90))
+```
+```{r}
+manufacturer_data %>%
+  group_by(manufacturer) %>%
+  mutate(avg_num_injured = sum(num_injured, na.rm = TRUE) / n) %>%
+  ggplot(aes(x = manufacturer, y = avg_num_injured / 1000)) +
+  geom_col() + 
+  theme(axis.text.x = element_text(angle = 90))
+```
+
+```{r}
+df_data %>%
+  ggplot(aes(x = acc_date)) +
+  geom_histogram(bins = 50)
+```
+
+```{r}
+rides_only <- df_data %>%
+  filter(bus_type == "Amusement park" | bus_type == "Carnival or rental") %>%
+  filter(industry_sector == "amusement ride") 
+
+rides_only %>%
+  group_by(bus_type) %>%
+  count()
+
+rides_only %>%
+  ggplot(aes(x = bus_type)) + 
+  geom_bar() + 
+  theme_minimal()
+
+rides_only <- rides_only %>%
+  group_by(bus_type) %>%
+  mutate(n = n()) %>%
+  mutate(
+    median_num_injured = median(num_injured, na.rm = TRUE),
+    avg_num_injured = sum(num_injured, na.rm = TRUE) / n,
+    mech_error_percent = (sum(mechanical, na.rm = TRUE) / n) * 100,
+    op_error_percent = (sum(op_error, na.rm = TRUE) / n) * 100
+    ) 
+
+mech_error_plot <- rides_only %>%
+  group_by(bus_type) %>%
+  ggplot(aes(x = bus_type, y = mech_error_percent)) +
+  geom_col(position = "dodge") + 
+  theme_minimal()
+
+op_error_plot <- rides_only %>%
+  group_by(bus_type) %>%
+  ggplot(aes(x = bus_type, y = op_error_percent)) +
+  geom_col(position = "dodge") +
+  theme_minimal()
+
+mech_error_plot + op_error_plot
+
+med_injured_plot <- rides_only %>%
+  group_by(bus_type) %>%
+  ggplot(aes(x = bus_type, y = median_num_injured)) +
+  geom_col(position = "dodge") +
+  theme_minimal()
+
+avg_injured_plot <- rides_only %>%
+  group_by(bus_type) %>%
+  ggplot(aes(x = bus_type, y = avg_num_injured)) +
+  geom_col(position = "dodge") +
+  theme_minimal()
+
+med_injured_plot + avg_injured_plot
+
+rides_only %>%
+  filter(!is.na(num_injured)) %>%
+  group_by(bus_type) %>%
+  mutate(
+    avg_lo = (mean(num_injured) - qnorm(1 - (1 - 0.95) / 2) * 
+      sd(num_injured) / sqrt(n())),
+    avg_up = (mean(num_injured) + qnorm(1 - (1 - 0.95) / 2) * 
+      sd(num_injured) / sqrt(n())),
+  ) %>%
+  ggplot(aes(x = bus_type, y = avg_num_injured)) +
+    geom_errorbar(aes(ymin = avg_lo, ymax = avg_up), width = 0.5, linewidth = 1, color = "lightblue") +
+  geom_point(aes(color = "red")) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+```{r}
+rides_only_zeroes <- rides_only %>%
+  mutate(
+    mechanical = replace_na(mechanical, 0), 
+    op_error = replace_na(op_error, 0)
+    )
+
+mech_confidence_intervals <- rides_only_zeroes %>%
+  group_by(bus_type) %>%
+  mutate(
+    mech_lo = (mean(mechanical) - qnorm(1 - (1 - 0.95) / 2) * 
+      sd(mechanical) / sqrt(n())) * 100,
+    mech_up = (mean(mechanical) + qnorm(1 - (1 - 0.95) / 2) * 
+      sd(mechanical) / sqrt(n())) * 100,
+    mech_percent = mean(mechanical) * 100
+  ) %>%
+  ggplot(aes(x = bus_type, y = mech_percent)) +
+    geom_errorbar(aes(ymin = mech_lo, ymax = mech_up), width = 0.5, linewidth = 1, color = "lightblue") +
+  geom_point(aes(color = "red")) +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+op_confidence_intervals <- rides_only_zeroes %>%
+  group_by(bus_type) %>%
+  mutate(
+    op_lo = (mean(op_error) - qnorm(1 - (1 - 0.95) / 2) * 
+      sd(op_error) / sqrt(n())) * 100,
+    op_up = (mean(op_error) + qnorm(1 - (1 - 0.95) / 2) * 
+      sd(op_error) / sqrt(n())) * 100,
+    op_percent = mean(op_error) * 100
+  ) %>%
+  ggplot(aes(x = bus_type, y = op_percent)) +
+    geom_errorbar(aes(ymin = op_lo, ymax = op_up), width = 0.5, linewidth = 1, color = "lightblue") +
+  geom_point(aes(color = "red")) +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+mech_confidence_intervals + op_confidence_intervals
+```

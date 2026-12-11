@@ -1,0 +1,38 @@
+---
+title: "percentage of accidents that were due to mechanical error based on device category"
+author: "Attila"
+date: "2026-12-11"
+output: html_document
+---
+
+```{r}
+device_mech <- df_data %>%
+  drop_na(device_category) %>%
+  mutate(mechanical = replace_na(mechanical, 0)) %>%   # blank = not mechanical
+  group_by(device_category) %>%
+  summarise(
+    n = n(),
+    total_mech_error = sum(mechanical),
+    mech_percent = mean(mechanical) * 100,
+    mech_lo = (mean(mechanical) - qnorm(0.975) * sd(mechanical) / sqrt(n())) * 100,
+    mech_up = (mean(mechanical) + qnorm(0.975) * sd(mechanical) / sqrt(n())) * 100
+  ) %>%
+  filter(n >= 100) %>%
+  mutate(
+    mech_lo = pmax(mech_lo, 0),
+    label = paste0(device_category, " (n = ", n, ")")
+  )
+
+device_mech %>%
+  ggplot(aes(x = fct_reorder(label, mech_percent), y = mech_percent)) +
+  geom_col(fill = "steelblue") +
+  geom_errorbar(aes(ymin = mech_lo, ymax = mech_up), width = 0.3) +
+  coord_flip() +
+  labs(
+    title = "Share of accidents caused by mechanical failure, by device category",
+    subtitle = "Categories with at least 100 reported accidents; bars show 95% confidence intervals",
+    x = "Device category",
+    y = "Accidents involving mechanical failure (%)"
+  ) +
+  theme_minimal()
+```
